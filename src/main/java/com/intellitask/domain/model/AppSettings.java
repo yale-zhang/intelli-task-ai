@@ -25,6 +25,9 @@ public class AppSettings {
     private String supabaseUrl;
     private String supabaseKey;
 
+    @Column(columnDefinition = "jsonb")
+    private String settings;
+
     // 领域行为
     public void updateAiProvider(String aiProvider) {
         this.aiProvider = aiProvider;

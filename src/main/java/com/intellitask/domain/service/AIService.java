@@ -21,6 +21,14 @@ public interface AIService {
     String extractHomeworkFromMessage(String message, String lang);
 
     /**
+     * 从图片中提取作业内容
+     * @param imageBuffer Base64编码的图片
+     * @param lang 语言
+     * @return 提取的作业信息JSON
+     */
+    String extractHomeworkFromImage(String imageBuffer, String lang);
+
+    /**
      * 智能批改扫描
      * @param imageBuffer Base64编码的图片
      * @param prompt 提示词
@@ -36,6 +44,16 @@ public interface AIService {
      * @return 学习计划JSON
      */
     String generatePlan(String[] weaknesses, String lang);
+
+    /**
+     * 生成阶段性备考建议
+     * @param eventTitle 事件标题
+     * @param eventType 事件类型
+     * @param tasksSummary 任务总结
+     * @param lang 语言
+     * @return 建议文本
+     */
+    String generateMilestoneAdvice(String eventTitle, String eventType, String tasksSummary, String lang);
 
     /**
      * 分析作业并生成学习计划

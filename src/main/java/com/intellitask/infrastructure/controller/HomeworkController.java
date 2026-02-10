@@ -3,19 +3,25 @@ package com.intellitask.infrastructure.controller;
 import com.intellitask.application.service.HomeworkService;
 import com.intellitask.domain.model.HomeworkTask;
 import com.intellitask.domain.model.UserProfile;
+import com.intellitask.infrastructure.dto.ApiResponse;
 import com.intellitask.infrastructure.dto.HomeworkTaskDTO;
+import com.intellitask.infrastructure.exception.BusinessException;
+import com.intellitask.infrastructure.exception.ErrorCode;
 import com.intellitask.infrastructure.repository.UserProfileRepository;
+import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
-/**
- * 作业控制器
- */
 @RestController
-@RequestMapping("/rest/v1")
+@RequestMapping("/api/v1")
 public class HomeworkController {
     
     @Autowired
@@ -24,13 +30,13 @@ public class HomeworkController {
     @Autowired
     private UserProfileRepository userProfileRepository;
 
-    /**
-     * 创建或更新作业任务
-     */
     @PostMapping("/homework_tasks")
-    public ResponseEntity<HomeworkTask> upsertHomeworkTask(@RequestBody HomeworkTaskDTO homeworkTaskDTO) {
+    @PreAuthorize("hasAuthority('homework:create') or #homeworkTaskDTO.userId == authentication.principal.id")
+    public ResponseEntity<ApiResponse<HomeworkTask>> upsertHomeworkTask(@Valid @RequestBody HomeworkTaskDTO homeworkTaskDTO,
+                                                                        Authentication authentication) {
+        assertUserOrAuthority(authentication, homeworkTaskDTO.getUserId(), "homework:create");
         UserProfile user = userProfileRepository.findById(homeworkTaskDTO.getUserId())
-                .orElseThrow(() -> new RuntimeException("User not found"));
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         
         HomeworkTask homeworkTask = HomeworkTask.builder()
                 .id(homeworkTaskDTO.getId())
@@ -39,47 +45,85 @@ public class HomeworkController {
                 .subject(homeworkTaskDTO.getSubject())
                 .category(homeworkTaskDTO.getCategory())
                 .status(homeworkTaskDTO.getStatus())
+                .content(homeworkTaskDTO.getContent())
+                .deadline(homeworkTaskDTO.getDeadline())
+                .source(homeworkTaskDTO.getSource())
+                .submissionImage(homeworkTaskDTO.getSubmissionImage())
                 .result(homeworkTaskDTO.getResult())
                 .timestamp(homeworkTaskDTO.getTimestamp())
                 .build();
         
         HomeworkTask updatedTask = homeworkService.upsertHomeworkTask(homeworkTask);
-        return ResponseEntity.status(201).body(updatedTask);
+        return ResponseEntity.status(201).body(ApiResponse.success(updatedTask));
     }
     
-    /**
-     * 获取用户作业列表
-     */
     @GetMapping("/homework_tasks")
-    public ResponseEntity<List<HomeworkTask>> getHomeworkTasksByUserId(@RequestParam String user_id) {
+    @PreAuthorize("hasAuthority('homework:read') or #user_id == authentication.principal.id")
+    public ResponseEntity<ApiResponse<List<HomeworkTask>>> getHomeworkTasksByUserId(@RequestParam String user_id) {
         List<HomeworkTask> tasks = homeworkService.getHomeworkTasksByUserId(user_id);
-        return ResponseEntity.ok(tasks);
+        return ResponseEntity.ok(ApiResponse.success(tasks));
     }
     
-    /**
-     * 获取作业详情
-     */
     @GetMapping("/homework_tasks/{taskId}")
-    public ResponseEntity<HomeworkTask> getHomeworkTaskById(@PathVariable String taskId) {
+    @PreAuthorize("hasAuthority('homework:read')")
+    public ResponseEntity<ApiResponse<HomeworkTask>> getHomeworkTaskById(@PathVariable String taskId,
+                                                                         Authentication authentication) {
         HomeworkTask task = homeworkService.getHomeworkTaskById(taskId);
-        return ResponseEntity.ok(task);
+        assertOwnerOrAuthority(authentication, task.getUser().getId(), "homework:read");
+        return ResponseEntity.ok(ApiResponse.success(task));
     }
     
-    /**
-     * 提交作业
-     */
     @PostMapping("/homework_tasks/{taskId}/submit")
-    public ResponseEntity<HomeworkTask> submitHomework(@PathVariable String taskId) {
+    @PreAuthorize("hasAuthority('homework:update') or hasAuthority('homework:read')")
+    public ResponseEntity<ApiResponse<HomeworkTask>> submitHomework(@PathVariable String taskId,
+                                                                    Authentication authentication) {
+        HomeworkTask task = homeworkService.getHomeworkTaskById(taskId);
+        assertOwnerOrAuthority(authentication, task.getUser().getId(), "homework:update");
         HomeworkTask updatedTask = homeworkService.submitHomework(taskId);
-        return ResponseEntity.ok(updatedTask);
+        return ResponseEntity.ok(ApiResponse.success(updatedTask));
     }
     
-    /**
-     * 批改作业
-     */
     @PostMapping("/homework_tasks/{taskId}/grade")
-    public ResponseEntity<HomeworkTask> gradeHomework(@PathVariable String taskId, @RequestBody String resultJson) {
+    @PreAuthorize("hasAuthority('homework:grade') or hasAuthority('homework:update')")
+    public ResponseEntity<ApiResponse<HomeworkTask>> gradeHomework(@PathVariable String taskId,
+                                                                   @RequestBody String resultJson,
+                                                                   Authentication authentication) {
+        HomeworkTask task = homeworkService.getHomeworkTaskById(taskId);
+        assertOwnerOrAuthority(authentication, task.getUser().getId(), "homework:grade");
         HomeworkTask updatedTask = homeworkService.gradeHomework(taskId, resultJson);
-        return ResponseEntity.ok(updatedTask);
+        return ResponseEntity.ok(ApiResponse.success(updatedTask));
+    }
+
+    private void assertUserOrAuthority(Authentication authentication, String userId, String authority) {
+        if (hasAuthority(authentication, authority)) return;
+        String principalId = extractPrincipalId(authentication);
+        if (principalId == null || !principalId.equals(userId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+    }
+
+    private void assertOwnerOrAuthority(Authentication authentication, String ownerId, String authority) {
+        if (hasAuthority(authentication, authority)) return;
+        String principalId = extractPrincipalId(authentication);
+        if (principalId == null || !principalId.equals(ownerId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+    }
+
+    private boolean hasAuthority(Authentication authentication, String authority) {
+        if (authentication == null) return false;
+        Set<String> auths = authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .collect(Collectors.toSet());
+        return auths.contains(authority);
+    }
+
+    private String extractPrincipalId(Authentication authentication) {
+        if (authentication == null || authentication.getPrincipal() == null) return null;
+        Object principal = authentication.getPrincipal();
+        if (principal instanceof com.intellitask.domain.model.User user) {
+            return user.getId();
+        }
+        return authentication.getName();
     }
 }

@@ -3,19 +3,26 @@ package com.intellitask.infrastructure.controller;
 import com.intellitask.application.service.LearningPlanService;
 import com.intellitask.domain.model.LearningPlan;
 import com.intellitask.domain.model.UserProfile;
+import com.intellitask.infrastructure.dto.ApiResponse;
 import com.intellitask.infrastructure.dto.LearningPlanDTO;
+import com.intellitask.infrastructure.exception.BusinessException;
+import com.intellitask.infrastructure.exception.ErrorCode;
+import com.intellitask.infrastructure.repository.HomeworkTaskRepository;
 import com.intellitask.infrastructure.repository.UserProfileRepository;
+import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
-/**
- * 学习计划控制器
- */
 @RestController
-@RequestMapping("/rest/v1")
+@RequestMapping("/api/v1")
 public class LearningPlanController {
     
     @Autowired
@@ -24,18 +31,23 @@ public class LearningPlanController {
     @Autowired
     private UserProfileRepository userProfileRepository;
 
-    /**
-     * 创建或更新学习计划
-     */
+    @Autowired
+    private HomeworkTaskRepository homeworkTaskRepository;
+
     @PostMapping("/learning_plans")
-    public ResponseEntity<LearningPlan> upsertLearningPlan(@RequestBody LearningPlanDTO learningPlanDTO) {
+    @PreAuthorize("hasAuthority('learning_plan:create') or #learningPlanDTO.userId == authentication.principal.id")
+    public ResponseEntity<ApiResponse<LearningPlan>> upsertLearningPlan(@Valid @RequestBody LearningPlanDTO learningPlanDTO,
+                                                                        Authentication authentication) {
+        assertUserOrAuthority(authentication, learningPlanDTO.getUserId(), "learning_plan:create");
         UserProfile user = userProfileRepository.findById(learningPlanDTO.getUserId())
-                .orElseThrow(() -> new RuntimeException("User not found"));
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
         
         LearningPlan learningPlan = LearningPlan.builder()
                 .id(learningPlanDTO.getId())
                 .user(user)
                 .sourceTaskId(learningPlanDTO.getSourceTaskId())
+                .sourceTaskTitle(learningPlanDTO.getSourceTaskTitle())
+                .sourceTaskSubject(learningPlanDTO.getSourceTaskSubject())
                 .focusArea(learningPlanDTO.getFocusArea())
                 .deepAnalysis(learningPlanDTO.getDeepAnalysis())
                 .tasks(learningPlanDTO.getTasks())
@@ -43,43 +55,68 @@ public class LearningPlanController {
                 .build();
         
         LearningPlan updatedPlan = learningPlanService.upsertLearningPlan(learningPlan);
-        return ResponseEntity.status(201).body(updatedPlan);
+        return ResponseEntity.status(201).body(ApiResponse.success(updatedPlan));
     }
     
-    /**
-     * 根据源作业ID获取学习计划
-     */
     @GetMapping("/learning_plans")
-    public ResponseEntity<LearningPlan> getLearningPlanBySourceTaskId(@RequestParam String source_task_id) {
+    @PreAuthorize("hasAuthority('learning_plan:read')")
+    public ResponseEntity<ApiResponse<LearningPlan>> getLearningPlanBySourceTaskId(@RequestParam String source_task_id,
+                                                                                   Authentication authentication) {
         LearningPlan learningPlan = learningPlanService.getLearningPlanBySourceTaskId(source_task_id);
-        return ResponseEntity.ok(learningPlan);
+        assertUserOrAuthority(authentication, learningPlan.getUser().getId(), "learning_plan:read");
+        return ResponseEntity.ok(ApiResponse.success(learningPlan));
     }
     
-    /**
-     * 获取用户学习计划列表
-     */
     @GetMapping("/learning_plans/user/{userId}")
-    public ResponseEntity<List<LearningPlan>> getLearningPlansByUserId(@PathVariable String userId) {
+    @PreAuthorize("hasAuthority('learning_plan:read') or #userId == authentication.principal.id")
+    public ResponseEntity<ApiResponse<List<LearningPlan>>> getLearningPlansByUserId(@PathVariable String userId) {
         List<LearningPlan> plans = learningPlanService.getLearningPlansByUserId(userId);
-        return ResponseEntity.ok(plans);
+        return ResponseEntity.ok(ApiResponse.success(plans));
     }
     
-    /**
-     * 获取学习计划详情
-     */
     @GetMapping("/learning_plans/{planId}")
-    public ResponseEntity<LearningPlan> getLearningPlanById(@PathVariable String planId) {
+    @PreAuthorize("hasAuthority('learning_plan:read')")
+    public ResponseEntity<ApiResponse<LearningPlan>> getLearningPlanById(@PathVariable String planId,
+                                                                         Authentication authentication) {
         LearningPlan learningPlan = learningPlanService.getLearningPlanById(planId);
-        return ResponseEntity.ok(learningPlan);
+        assertUserOrAuthority(authentication, learningPlan.getUser().getId(), "learning_plan:read");
+        return ResponseEntity.ok(ApiResponse.success(learningPlan));
     }
     
-    /**
-     * 根据作业ID生成学习计划
-     */
     @PostMapping("/learning_plans/generate/{taskId}")
-    public ResponseEntity<LearningPlan> generateLearningPlan(@PathVariable String taskId, 
-                                                             @RequestParam(defaultValue = "zh") String lang) {
+    @PreAuthorize("hasAuthority('learning_plan:create') or hasAuthority('learning_plan:update')")
+    public ResponseEntity<ApiResponse<LearningPlan>> generateLearningPlan(@PathVariable String taskId, 
+                                                             @RequestParam(defaultValue = "zh") String lang,
+                                                             Authentication authentication) {
+        var task = homeworkTaskRepository.findById(taskId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.HOMEWORK_NOT_FOUND));
+        assertUserOrAuthority(authentication, task.getUser().getId(), "learning_plan:create");
         LearningPlan learningPlan = learningPlanService.generateLearningPlanByTaskId(taskId, lang);
-        return ResponseEntity.status(201).body(learningPlan);
+        return ResponseEntity.status(201).body(ApiResponse.success(learningPlan));
+    }
+
+    private void assertUserOrAuthority(Authentication authentication, String userId, String authority) {
+        if (hasAuthority(authentication, authority)) return;
+        String principalId = extractPrincipalId(authentication);
+        if (principalId == null || !principalId.equals(userId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+    }
+
+    private boolean hasAuthority(Authentication authentication, String authority) {
+        if (authentication == null) return false;
+        Set<String> auths = authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .collect(Collectors.toSet());
+        return auths.contains(authority);
+    }
+
+    private String extractPrincipalId(Authentication authentication) {
+        if (authentication == null || authentication.getPrincipal() == null) return null;
+        Object principal = authentication.getPrincipal();
+        if (principal instanceof com.intellitask.domain.model.User user) {
+            return user.getId();
+        }
+        return authentication.getName();
     }
 }

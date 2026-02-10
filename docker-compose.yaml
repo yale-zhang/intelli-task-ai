@@ -1,0 +1,203 @@
+services:
+  # PostgreSQL 数据库（使用外部容器）
+  postgres:
+    image: postgres:15-alpine
+    container_name: intelli-task-postgres
+    environment:
+      POSTGRES_DB: intelli_task
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d intelli_task"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - intelli-task-network
+    profiles:
+      - standalone  # 只在 standalone profile 下启动
+
+  # Redis 缓存（使用外部容器）
+  redis:
+    image: redis:7-alpine
+    container_name: intelli-task-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - intelli-task-network
+    profiles:
+      - standalone  # 只在 standalone profile 下启动
+
+  # Nacos 服务发现（可选）
+  nacos:
+    image: nacos/nacos-server:v2.3.0
+    container_name: intelli-task-nacos
+    environment:
+      MODE: standalone
+      SPRING_DATASOURCE_PLATFORM: postgresql
+      MYSQL_SERVICE_HOST: mysql
+      MYSQL_SERVICE_DB_NAME: nacos
+      MYSQL_SERVICE_PORT: 3306
+      MYSQL_SERVICE_USER: nacos
+      MYSQL_SERVICE_PASSWORD: nacos
+      JVM_XMS: 512m
+      JVM_XMX: 512m
+    ports:
+      - "8848:8848"
+      - "9848:9848"
+    depends_on:
+      - mysql
+    networks:
+      - intelli-task-network
+
+  # MySQL for Nacos（可选）
+  mysql:
+    image: mysql:8.0
+    container_name: intelli-task-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: nacos
+      MYSQL_USER: nacos
+      MYSQL_PASSWORD: nacos
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - intelli-task-network
+
+  # Seata 分布式事务（可选）
+  seata:
+    image: seataio/seata-server:2.0.0
+    container_name: intelli-task-seata
+    environment:
+      SEATA_PORT: 8091
+      STORE_MODE: db
+      SEATA_IP: seata
+      MYSQL_SERVICE_HOST: mysql
+      MYSQL_SERVICE_DB_NAME: seata
+      MYSQL_SERVICE_PORT: 3306
+      MYSQL_SERVICE_USER: root
+      MYSQL_SERVICE_PASSWORD: root
+      # 禁用 Docker registry 连接
+      SEATA_REGISTRY: default
+      SEATA_CONFIG_CENTER: file
+    ports:
+      - "8091:8091"
+      - "7091:7091"
+    depends_on:
+      - mysql
+    networks:
+      - intelli-task-network
+
+  # 应用服务
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: intelli-task-app
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:postgresql://postgres:5432/intelli_task?useSSL=false&serverTimezone=UTC
+      DB_USERNAME: admin
+      DB_PASSWORD: admin
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: 
+      NACOS_SERVER_ADDR: nacos:8848
+      NACOS_ENABLED: "true"
+      SEATA_SERVER_ADDR: seata:8091
+      SEATA_ENABLED: "true"
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://localhost:11434}
+      OLLAMA_DEFAULT_MODEL: ${OLLAMA_DEFAULT_MODEL:-llama3}
+      HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY}
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nacos:
+        condition: service_started
+      seata:
+        condition: service_started
+    networks:
+      - intelli-task-network
+    restart: unless-stopped
+    profiles:
+      - standalone  # 只在 standalone profile 下启动
+
+  # 应用服务（使用外部容器）
+  app-external:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: intelli-task-app
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      # 使用外部 PostgreSQL 容器
+      DB_URL: jdbc:postgresql://withpostgres-n8n-1:5678/intelli_task?useSSL=false&serverTimezone=UTC
+      DB_USERNAME: admin
+      DB_PASSWORD: admin
+      # 使用外部 Redis 容器
+      REDIS_HOST: wegent-redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: 
+      # 禁用 Nacos 和 Seata
+      NACOS_ENABLED: "false"
+      SEATA_ENABLED: "false"
+      # JWT 配置
+      JWT_SECRET: IntelliTaskAI-Secret-Key-Must-Be-At-Least-256-Bits-Long-For-HS512-Algorithm
+      JWT_EXPIRATION: 3600000
+      JWT_REFRESH_EXPIRATION: 604800000
+      # AI 服务配置（可选，通过 .env 文件设置）
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://localhost:11434}
+      OLLAMA_DEFAULT_MODEL: ${OLLAMA_DEFAULT_MODEL:-llama3}
+      HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY:-}
+    ports:
+      - "8081:8080"
+    networks:
+      - withpostgres_default
+      - wegent-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  mysql_data:
+    driver: local
+
+networks:
+  intelli-task-network:
+    driver: bridge
+  # 外部网络
+  withpostgres_default:
+    external: true
+    name: withpostgres_default
+  
+  wegent-network:
+    external: true
+    name: wegent-network

@@ -25,6 +25,12 @@ public class LearningPlan {
     @Column(name = "source_task_id")
     private String sourceTaskId; // 关联的作业ID
 
+    @Column(name = "source_task_title")
+    private String sourceTaskTitle;
+
+    @Column(name = "source_task_subject")
+    private String sourceTaskSubject;
+
     private String focusArea; // 本次学习的核心突破目标
 
     @Column(columnDefinition = "text")

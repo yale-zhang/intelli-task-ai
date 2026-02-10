@@ -1,15 +1,17 @@
 package com.intellitask.infrastructure.dto;
 
+import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
-/**
- * 应用设置DTO
- */
 @Data
 public class AppSettingsDTO {
+    @NotBlank(message = "设置ID不能为空")
     private String id;
+    
     private String aiProvider;
     private String geminiApiKey;
     private String supabaseUrl;
     private String supabaseKey;
+
+    private String settings;
 }

@@ -27,6 +27,16 @@ public class HomeworkTask {
     private String category; // Quiz/Homework/...
     private String status; // Pending -> Submitted -> Graded
 
+    @Column(columnDefinition = "text")
+    private String content;
+
+    private String deadline;
+
+    private String source;
+
+    @Column(name = "submission_image", columnDefinition = "text")
+    private String submissionImage;
+
     @Column(columnDefinition = "jsonb")
     private String result; // GradingResult: score, strengths, weaknesses
 

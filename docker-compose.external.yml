@@ -1,0 +1,48 @@
+services:
+  # 应用服务（使用外部容器）
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: intelli-task-app
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      # 使用外部 PostgreSQL 容器
+      DB_URL: jdbc:postgresql://withpostgres-n8n-1:5678/intelli_task?useSSL=false&serverTimezone=UTC
+      DB_USERNAME: admin
+      DB_PASSWORD: admin
+      # 使用外部 Redis 容器
+      REDIS_HOST: wegent-redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: 
+      # 禁用 Nacos 和 Seata（使用外部容器）
+      NACOS_ENABLED: "false"
+      SEATA_ENABLED: "false"
+      # JWT 配置
+      JWT_SECRET: IntelliTaskAI-Secret-Key-Must-Be-At-Least-256-Bits-Long-For-HS512-Algorithm
+      JWT_EXPIRATION: 3600000
+      JWT_REFRESH_EXPIRATION: 604800000
+      # AI 服务配置（可选，通过 .env 文件设置）
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://localhost:11434}
+      OLLAMA_DEFAULT_MODEL: ${OLLAMA_DEFAULT_MODEL:-llama3}
+      HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY:-}
+    ports:
+      - "8081:8080"
+    networks:
+      - withpostgres_default
+      - wegent-network
+    restart: unless-stopped
+    # 连接到外部网络
+    network_mode: bridge
+
+networks:
+  # 连接到外部网络
+  withpostgres_default:
+    external: true
+    name: withpostgres_default
+  
+  wegent-network:
+    external: true
+    name: wegent-network

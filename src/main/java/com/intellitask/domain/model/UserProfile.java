@@ -21,6 +21,7 @@ public class UserProfile {
     private String nickname;
     private String avatar;
     private String grade;
+    private String school;
 
     // 关系映射
     @OneToMany(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
