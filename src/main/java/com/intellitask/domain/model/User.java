@@ -122,4 +122,11 @@ public class User implements UserDetails {
     public boolean isEnabled() {
         return enabled && status == UserStatus.ACTIVE;
     }
+    
+    // 显式 getter 方法（Lombok @Data 应该自动生成，但为了兼容性显式添加）
+    public String getAvatar() { return avatar; }
+    public String getGrade() { return grade; }
+    public UserStatus getStatus() { return status; }
+    public Set<UserRole> getUserRoles() { return userRoles; }
+    public LocalDateTime getCreatedAt() { return createdAt; }
 }

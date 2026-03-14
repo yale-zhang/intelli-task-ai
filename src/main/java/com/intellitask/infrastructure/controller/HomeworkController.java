@@ -8,6 +8,11 @@ import com.intellitask.infrastructure.dto.HomeworkTaskDTO;
 import com.intellitask.infrastructure.exception.BusinessException;
 import com.intellitask.infrastructure.exception.ErrorCode;
 import com.intellitask.infrastructure.repository.UserProfileRepository;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +27,7 @@ import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/v1")
+@Tag(name = "作业管理", description = "作业 CRUD、提交、批改接口")
 public class HomeworkController {
     
     @Autowired
@@ -32,7 +38,14 @@ public class HomeworkController {
 
     @PostMapping("/homework_tasks")
     @PreAuthorize("hasAuthority('homework:create') or #homeworkTaskDTO.userId == authentication.principal.id")
-    public ResponseEntity<ApiResponse<HomeworkTask>> upsertHomeworkTask(@Valid @RequestBody HomeworkTaskDTO homeworkTaskDTO,
+    @Operation(summary = "创建/更新作业", description = "创建新作业或更新现有作业")
+    @ApiResponses(value = {
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "操作成功"),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "400", description = "请求参数无效"),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "用户不存在")
+    })
+    public ResponseEntity<ApiResponse<HomeworkTask>> upsertHomeworkTask(
+            @Parameter(description = "作业信息", required = true) @Valid @RequestBody HomeworkTaskDTO homeworkTaskDTO,
                                                                         Authentication authentication) {
         assertUserOrAuthority(authentication, homeworkTaskDTO.getUserId(), "homework:create");
         UserProfile user = userProfileRepository.findById(homeworkTaskDTO.getUserId())
@@ -59,15 +72,27 @@ public class HomeworkController {
     
     @GetMapping("/homework_tasks")
     @PreAuthorize("hasAuthority('homework:read') or #user_id == authentication.principal.id")
-    public ResponseEntity<ApiResponse<List<HomeworkTask>>> getHomeworkTasksByUserId(@RequestParam String user_id) {
+    @Operation(summary = "获取用户作业列表", description = "获取指定用户的所有作业")
+    @ApiResponses(value = {
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "获取成功"),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "用户不存在")
+    })
+    public ResponseEntity<ApiResponse<List<HomeworkTask>>> getHomeworkTasksByUserId(
+            @Parameter(description = "用户 ID", required = true) @RequestParam String user_id) {
         List<HomeworkTask> tasks = homeworkService.getHomeworkTasksByUserId(user_id);
         return ResponseEntity.ok(ApiResponse.success(tasks));
     }
     
     @GetMapping("/homework_tasks/{taskId}")
     @PreAuthorize("hasAuthority('homework:read')")
-    public ResponseEntity<ApiResponse<HomeworkTask>> getHomeworkTaskById(@PathVariable String taskId,
-                                                                         Authentication authentication) {
+    @Operation(summary = "获取作业详情", description = "获取指定作业的详细信息")
+    @ApiResponses(value = {
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "获取成功"),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "作业不存在")
+    })
+    public ResponseEntity<ApiResponse<HomeworkTask>> getHomeworkTaskById(
+            @Parameter(description = "作业 ID", required = true) @PathVariable String taskId,
+            Authentication authentication) {
         HomeworkTask task = homeworkService.getHomeworkTaskById(taskId);
         assertOwnerOrAuthority(authentication, task.getUser().getId(), "homework:read");
         return ResponseEntity.ok(ApiResponse.success(task));
@@ -75,8 +100,14 @@ public class HomeworkController {
     
     @PostMapping("/homework_tasks/{taskId}/submit")
     @PreAuthorize("hasAuthority('homework:update') or hasAuthority('homework:read')")
-    public ResponseEntity<ApiResponse<HomeworkTask>> submitHomework(@PathVariable String taskId,
-                                                                    Authentication authentication) {
+    @Operation(summary = "提交作业", description = "提交作业进行批改")
+    @ApiResponses(value = {
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "提交成功"),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "作业不存在")
+    })
+    public ResponseEntity<ApiResponse<HomeworkTask>> submitHomework(
+            @Parameter(description = "作业 ID", required = true) @PathVariable String taskId,
+            Authentication authentication) {
         HomeworkTask task = homeworkService.getHomeworkTaskById(taskId);
         assertOwnerOrAuthority(authentication, task.getUser().getId(), "homework:update");
         HomeworkTask updatedTask = homeworkService.submitHomework(taskId);
@@ -85,9 +116,15 @@ public class HomeworkController {
     
     @PostMapping("/homework_tasks/{taskId}/grade")
     @PreAuthorize("hasAuthority('homework:grade') or hasAuthority('homework:update')")
-    public ResponseEntity<ApiResponse<HomeworkTask>> gradeHomework(@PathVariable String taskId,
-                                                                   @RequestBody String resultJson,
-                                                                   Authentication authentication) {
+    @Operation(summary = "批改作业", description = "批改作业并返回结果")
+    @ApiResponses(value = {
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "批改成功"),
+        @io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "404", description = "作业不存在")
+    })
+    public ResponseEntity<ApiResponse<HomeworkTask>> gradeHomework(
+            @Parameter(description = "作业 ID", required = true) @PathVariable String taskId,
+            @Parameter(description = "批改结果 JSON", required = true) @RequestBody String resultJson,
+            Authentication authentication) {
         HomeworkTask task = homeworkService.getHomeworkTaskById(taskId);
         assertOwnerOrAuthority(authentication, task.getUser().getId(), "homework:grade");
         HomeworkTask updatedTask = homeworkService.gradeHomework(taskId, resultJson);
